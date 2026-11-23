@@ -77,40 +77,63 @@ const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchType, setSearchType] = useState('all'); // all, id, amount, cashier
   const [filterProcessor, setFilterProcessor] = useState('all');
+  const [searchResults, setSearchResults] = useState([]);
 
-  // Derived State: Unique Processors
-  const uniqueProcessors = [...new Set(recentOrders.map(o => o.processedBy))];
+  const uniqueProcessors = [...new Set(recentOrders.map(order => order.processedBy))];
 
-  // Derived State: Filtered Orders
-  const filteredOrders = recentOrders.filter(order => {
-    const query = searchQuery.trim().toLowerCase().replace(/^#/, '');
-    const matchesProcessor = filterProcessor === 'all' || order.processedBy === filterProcessor;
+  // Search the database within the currently selected analytics period.
+  useEffect(() => {
+    const query = searchQuery.trim();
+    let cancelled = false;
 
-    if (!query) return matchesProcessor;
+    // Never keep results from an earlier period/search while a new state is loading.
+    setSearchResults([]);
 
-    const matchesProduct = (order.items || []).some(
-      (item) => item.name && item.name.toLowerCase().includes(query)
-    );
+    if (!query) return;
 
-    let matchesSearch = false;
-    if (searchType === 'all') {
-      matchesSearch =
-        order.id.toString().includes(query) ||
-        order.total.toString().includes(query) ||
-        order.processedBy.toLowerCase().includes(query) ||
-        matchesProduct;
-    } else if (searchType === 'id') {
-      matchesSearch = order.id.toString().includes(query);
-    } else if (searchType === 'amount') {
-      matchesSearch = order.total.toString().includes(query);
-    } else if (searchType === 'cashier') {
-      matchesSearch = order.processedBy.toLowerCase().includes(query);
-    } else if (searchType === 'product') {
-      matchesSearch = matchesProduct;
-    }
+    const timer = setTimeout(async () => {
+      try {
+        let params = {
+          query,
+          searchType,
+          filterProcessor,
+          period,
+        };
 
-    return matchesSearch && matchesProcessor;
-  });
+        if (period === "custom-year") {
+          params = { ...params, year: selectedYear };
+        } else if (period === "custom-month") {
+          params = { ...params, year: selectedYear, month: selectedMonth };
+        } else if (period === "custom-date") {
+          params = { ...params, date: selectedDate };
+        }
+
+        const results = await window.api.searchOrders(params);
+        if (!cancelled) setSearchResults(results || []);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Error searching orders:", err);
+          setSearchResults([]);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, searchType, filterProcessor, period, selectedYear, selectedMonth, selectedDate]);
+
+  // If there is a search, use database-wide period results.
+  // Otherwise, use the period's recent orders and apply the cashier filter.
+  const filteredOrders = searchQuery.trim()
+    ? searchResults.filter(order =>
+        filterProcessor === 'all' || order.processedBy === filterProcessor
+      )
+    : recentOrders.filter(order =>
+        filterProcessor === 'all' || order.processedBy === filterProcessor
+      );
+
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 

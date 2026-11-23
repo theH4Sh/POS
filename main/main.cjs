@@ -746,6 +746,10 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       query = "",
       searchType = "all",
       filterProcessor = "all",
+      period = "daily",
+      year,
+      month,
+      date,
     } = params;
 
     const normalizedQuery = String(query)
@@ -756,7 +760,33 @@ ipcMain.handle("orders:search", (_, params = {}) => {
     // Don't return the entire database for an empty search
     if (!normalizedQuery) return [];
 
-    // Fetch all orders, newest first
+    const now = new Date();
+    let startDate = null;
+    let endDate = null;
+
+    if (period === "daily") {
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    } else if (period === "monthly") {
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    } else if (period === "yearly") {
+      startDate = new Date(now.getFullYear(), 0, 1);
+      endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+    } else if (period === "custom-year" && year) {
+      startDate = new Date(year, 0, 1);
+      endDate = new Date(year, 11, 31, 23, 59, 59, 999);
+    } else if (period === "custom-month" && year !== undefined && month !== undefined) {
+      startDate = new Date(year, month, 1);
+      endDate = new Date(year, month + 1, 0, 23, 59, 59, 999);
+    } else if (period === "custom-date" && date) {
+      startDate = new Date(date);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(date);
+      endDate.setHours(23, 59, 59, 999);
+    }
+
+    // Fetch all matching-period orders, newest first
     const orders = db.prepare(`
       SELECT
         o.*,
@@ -770,6 +800,10 @@ ipcMain.handle("orders:search", (_, params = {}) => {
     const matchingOrders = [];
 
     for (const order of orders) {
+      if (!matchesSelectedPeriod(order.createdAt)) {
+        continue;
+      }
+
       const processedBy = order.processedBy || "System";
 
       // Apply cashier filter
@@ -838,7 +872,7 @@ ipcMain.handle("orders:search", (_, params = {}) => {
     }
 
     console.log(
-      `Order search: "${normalizedQuery}" → ${matchingOrders.length} matches from ${orders.length} orders`
+      `Order search: "${normalizedQuery}" in ${period} → ${matchingOrders.length} matches`
     );
 
     return matchingOrders;
