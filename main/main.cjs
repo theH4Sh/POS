@@ -739,7 +739,7 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
   }
 });
 
-// Search orders across the ENTIRE database
+// Search orders across the database with indexed SQL filtering and limit
 ipcMain.handle("orders:search", (_, params = {}) => {
   try {
     const {
@@ -750,6 +750,7 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       year,
       month,
       date,
+      limit = 100,
     } = params;
 
     const normalizedQuery = String(query)
@@ -757,7 +758,7 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       .toLowerCase()
       .replace(/^#/, "");
 
-    // Don't return the entire database for an empty search
+    // Don't return results for an empty search
     if (!normalizedQuery) return [];
 
     const now = new Date();
@@ -768,16 +769,16 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
       endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
     } else if (period === "monthly") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
       endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     } else if (period === "yearly") {
-      startDate = new Date(now.getFullYear(), 0, 1);
+      startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
       endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
     } else if (period === "custom-year" && year) {
-      startDate = new Date(year, 0, 1);
+      startDate = new Date(year, 0, 1, 0, 0, 0, 0);
       endDate = new Date(year, 11, 31, 23, 59, 59, 999);
     } else if (period === "custom-month" && year !== undefined && month !== undefined) {
-      startDate = new Date(year, month, 1);
+      startDate = new Date(year, month, 1, 0, 0, 0, 0);
       endDate = new Date(year, month + 1, 0, 23, 59, 59, 999);
     } else if (period === "custom-date" && date) {
       startDate = new Date(date);
@@ -786,97 +787,105 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       endDate.setHours(23, 59, 59, 999);
     }
 
-    // Fetch all matching-period orders, newest first
-    const orders = db.prepare(`
+    const whereClauses = [];
+    const bindings = [];
+
+    // Filter by date range in SQLite (uses idx_orders_createdAt)
+    if (startDate && endDate) {
+      whereClauses.push("o.createdAt >= ? AND o.createdAt <= ?");
+      bindings.push(startDate.toISOString(), endDate.toISOString());
+    }
+
+    // Filter by cashier in SQLite
+    if (filterProcessor && filterProcessor !== "all") {
+      whereClauses.push("COALESCE(u.username, 'System') = ?");
+      bindings.push(filterProcessor);
+    }
+
+    // Filter by search query in SQLite
+    const likePattern = `%${normalizedQuery}%`;
+
+    switch (searchType) {
+      case "id":
+        whereClauses.push("CAST(o.id AS TEXT) LIKE ?");
+        bindings.push(likePattern);
+        break;
+
+      case "amount":
+        whereClauses.push("CAST(o.total AS TEXT) LIKE ?");
+        bindings.push(likePattern);
+        break;
+
+      case "cashier":
+        whereClauses.push("LOWER(COALESCE(u.username, 'System')) LIKE ?");
+        bindings.push(likePattern);
+        break;
+
+      case "product":
+        whereClauses.push("LOWER(o.items) LIKE ?");
+        bindings.push(likePattern);
+        break;
+
+      case "all":
+      default:
+        whereClauses.push(`(
+          CAST(o.id AS TEXT) LIKE ?
+          OR CAST(o.total AS TEXT) LIKE ?
+          OR LOWER(COALESCE(u.username, 'System')) LIKE ?
+          OR LOWER(o.items) LIKE ?
+        )`);
+        bindings.push(likePattern, likePattern, likePattern, likePattern);
+        break;
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 200));
+
+    const querySql = `
       SELECT
         o.*,
         u.username AS processedBy,
         u.role AS processorRole
       FROM orders o
       LEFT JOIN users u ON o.userId = u.id
+      ${whereSql}
       ORDER BY o.createdAt DESC
-    `).all();
+      LIMIT ?
+    `;
+    bindings.push(safeLimit);
+
+    const rows = db.prepare(querySql).all(...bindings);
 
     const matchingOrders = [];
-
-    for (const order of orders) {
-      if (!matchesSelectedPeriod(order.createdAt)) {
-        continue;
-      }
-
-      const processedBy = order.processedBy || "System";
-
-      // Apply cashier filter
-      if (
-        filterProcessor !== "all" &&
-        processedBy !== filterProcessor
-      ) {
-        continue;
-      }
-
+    for (const row of rows) {
       let items = [];
-
       try {
-        items = JSON.parse(order.items || "[]");
+        items = JSON.parse(row.items || "[]");
       } catch (err) {
-        console.error(`Invalid items JSON for order ${order.id}`);
+        console.error(`Invalid items JSON for order ${row.id}:`, err);
       }
 
-      const matchesProduct = items.some(item =>
-        String(item.name || "")
-          .toLowerCase()
-          .includes(normalizedQuery)
-      );
-
-      let matches = false;
-
-      switch (searchType) {
-        case "id":
-          matches = String(order.id).includes(normalizedQuery);
-          break;
-
-        case "amount":
-          matches = String(order.total).includes(normalizedQuery);
-          break;
-
-        case "cashier":
-          matches = processedBy.toLowerCase().includes(normalizedQuery);
-          break;
-
-        case "product":
-          matches = matchesProduct;
-          break;
-
-        case "all":
-        default:
-          matches =
-            String(order.id).includes(normalizedQuery) ||
-            String(order.total).includes(normalizedQuery) ||
-            processedBy.toLowerCase().includes(normalizedQuery) ||
-            matchesProduct;
-          break;
+      // If searchType is product, confirm the item name matches
+      if (searchType === "product") {
+        const matchesProduct = items.some(item =>
+          String(item.name || "").toLowerCase().includes(normalizedQuery)
+        );
+        if (!matchesProduct) continue;
       }
 
-      if (matches) {
-        matchingOrders.push({
-          id: order.id,
-          total: order.total,
-          discount: order.discount || 0,
-          itemCount: items.length,
-          items,
-          createdAt: order.createdAt,
-          processedBy,
-          processorRole: order.processorRole || "",
-        });
-      }
+      matchingOrders.push({
+        id: row.id,
+        total: row.total,
+        discount: row.discount || 0,
+        itemCount: items.length,
+        items,
+        createdAt: row.createdAt,
+        processedBy: row.processedBy || "System",
+        processorRole: row.processorRole || "",
+      });
     }
 
-    console.log(
-      `Order search: "${normalizedQuery}" in ${period} → ${matchingOrders.length} matches`
-    );
-
     return matchingOrders;
-
   } catch (err) {
     console.error("Error searching orders:", err);
     throw err;

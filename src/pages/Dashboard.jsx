@@ -1,5 +1,5 @@
 /* eslint-disable no-unused-vars */
-import { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { TrendingUp, ShoppingCart, DollarSign, AlertCircle, Package, Calendar, X, Receipt, Search, Filter, FileSpreadsheet, ChevronDown, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
@@ -12,7 +12,7 @@ const periodLabels = {
   overall: "Overall",
 };
 
-const StatCard = ({ icon: IconComponent, label, value, subtext, color, trend }) => (
+const StatCard = React.memo(({ icon: IconComponent, label, value, subtext, color, trend }) => (
   <div className={`relative overflow-hidden bg-white rounded-3xl shadow-[0_10px_30px_-5px_rgba(0,0,0,0.05)] border border-gray-100 p-7 group hover:shadow-[0_20px_40px_-10px_rgba(0,0,0,0.1)] transition-all duration-500 hover:-translate-y-1`}>
     <div className={`absolute top-0 right-0 w-32 h-32 -mr-8 -mt-8 rounded-full opacity-[0.03] group-hover:opacity-[0.06] transition-opacity duration-500 bg-current ${color.replace('border-', 'text-')}`} />
 
@@ -44,7 +44,52 @@ const StatCard = ({ icon: IconComponent, label, value, subtext, color, trend }) 
       <div className={`h-full transition-all duration-1000 ease-out ${color.replace('border-', 'bg-')}`} style={{ width: '65%' }} />
     </div>
   </div>
-);
+));
+StatCard.displayName = "StatCard";
+
+const OrderRow = React.memo(({ order, onSelect }) => (
+  <tr
+    onClick={() => onSelect(order)}
+    className="group hover:bg-blue-50/30 transition-all duration-200 cursor-pointer"
+  >
+    <td className="px-8 py-5">
+      <span className="font-mono text-[11px] font-bold text-gray-400 bg-gray-100 px-2 py-1 rounded-md border border-gray-200 group-hover:bg-white group-hover:border-blue-200 group-hover:text-blue-600 transition-colors">
+        #{order.id}
+      </span>
+    </td>
+    <td className="px-8 py-5">
+      <div className="flex items-center gap-3">
+        <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-black text-xs ${order.processorRole === 'admin' ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-600'}`}>
+          {order.processedBy?.[0]?.toUpperCase() || 'S'}
+        </div>
+        <div>
+          <p className="font-black text-gray-900 leading-none">{order.processedBy}</p>
+          <span className={`text-[9px] font-black uppercase tracking-tighter ${order.processorRole === 'admin' ? 'text-blue-500' : 'text-gray-400'}`}>
+            {order.processorRole || 'System'}
+          </span>
+        </div>
+      </div>
+    </td>
+    <td className="px-8 py-5">
+      <span className="font-black text-gray-900 flex items-center gap-2">
+        {order.itemCount} {order.itemCount === 1 ? 'Item' : 'Items'}
+        {order.itemCount > 5 && <span className="bg-indigo-50 text-indigo-600 text-[9px] px-1.5 py-0.5 rounded font-black border border-indigo-100 shadow-sm">BULK</span>}
+      </span>
+    </td>
+    <td className="px-8 py-5">
+      <span className={`text-base font-black ${order.total > 0 ? 'text-green-600' : 'text-red-600'}`}>{Number(order.total)} PKR </span>
+    </td>
+    <td className="px-8 py-5">
+      <div className="flex items-center gap-3">
+        <div className="text-right">
+          <p className="text-sm font-black text-gray-900 leading-none">{new Date(order.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter mt-1">{new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+        </div>
+      </div>
+    </td>
+  </tr>
+));
+OrderRow.displayName = "OrderRow";
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -75,29 +120,32 @@ const Dashboard = () => {
 
   // Search and Filter State
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchType, setSearchType] = useState('all'); // all, id, amount, cashier
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [searchType, setSearchType] = useState('all'); // all, id, amount, cashier, product
   const [filterProcessor, setFilterProcessor] = useState('all');
   const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
 
-  const uniqueProcessors = [...new Set(recentOrders.map(order => order.processedBy))];
-
-  // Search the database within the currently selected analytics period.
+  // Search execution ONLY when user submits query (hits Enter or clicks Search button)
   useEffect(() => {
-    const query = searchQuery.trim();
+    const query = submittedQuery.trim();
     let cancelled = false;
 
-    // Never keep results from an earlier period/search while a new state is loading.
-    setSearchResults([]);
+    if (!query) {
+      setSearchResults([]);
+      setIsSearching(false);
+      return;
+    }
 
-    if (!query) return;
-
-    const timer = setTimeout(async () => {
+    const searchOrders = async () => {
+      setIsSearching(true);
       try {
         let params = {
           query,
           searchType,
           filterProcessor,
           period,
+          limit: 100,
         };
 
         if (period === "custom-year") {
@@ -109,30 +157,60 @@ const Dashboard = () => {
         }
 
         const results = await window.api.searchOrders(params);
-        if (!cancelled) setSearchResults(results || []);
+        if (!cancelled) {
+          setSearchResults(results || []);
+          setIsSearching(false);
+        }
       } catch (err) {
         if (!cancelled) {
           console.error("Error searching orders:", err);
           setSearchResults([]);
+          setIsSearching(false);
         }
       }
-    }, 250);
+    };
+
+    searchOrders();
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
-  }, [searchQuery, searchType, filterProcessor, period, selectedYear, selectedMonth, selectedDate]);
+  }, [submittedQuery, searchType, filterProcessor, period, selectedYear, selectedMonth, selectedDate]);
 
-  // If there is a search, use database-wide period results.
-  // Otherwise, use the period's recent orders and apply the cashier filter.
-  const filteredOrders = searchQuery.trim()
-    ? searchResults.filter(order =>
-        filterProcessor === 'all' || order.processedBy === filterProcessor
-      )
-    : recentOrders.filter(order =>
-        filterProcessor === 'all' || order.processedBy === filterProcessor
-      );
+  const handleOrderSearch = (event) => {
+    if (event) event.preventDefault();
+    const query = searchQuery.trim();
+    setSubmittedQuery(query);
+    if (!query) {
+      setSearchResults([]);
+      setIsSearching(false);
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    setSubmittedQuery('');
+    setSearchResults([]);
+    setIsSearching(false);
+  };
+
+  const uniqueProcessors = useMemo(() => {
+    const set = new Set();
+    recentOrders.forEach(order => {
+      if (order.processedBy) set.add(order.processedBy);
+    });
+    return Array.from(set);
+  }, [recentOrders]);
+
+  const filteredOrders = useMemo(() => {
+    const list = submittedQuery ? searchResults : recentOrders;
+    if (filterProcessor === 'all') return list;
+    return list.filter(order => order.processedBy === filterProcessor);
+  }, [submittedQuery, searchResults, recentOrders, filterProcessor]);
+
+  const handleSelectOrder = useCallback((order) => {
+    setSelectedOrder(order);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -488,7 +566,11 @@ const Dashboard = () => {
                 )}
                 <span>{exporting ? 'Exporting...' : 'Export to Excel'}</span>
               </button>
-              <span className="text-xs font-bold text-gray-500">{filteredOrders.length} of {recentOrders.length} records</span>
+              <span className="text-xs font-bold text-gray-500">
+                {submittedQuery
+                  ? `${filteredOrders.length} matching records${filteredOrders.length === 100 ? " (top 100)" : ""}`
+                  : `${filteredOrders.length} of ${recentOrders.length} records`}
+              </span>
             </div>
           </div>
 
@@ -513,22 +595,56 @@ const Dashboard = () => {
               </div>
 
               {/* Search Input */}
-              <div className="flex-1 relative">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder={
-                    searchType === 'id' ? "Order #..." :
-                      searchType === 'amount' ? "Exact amount..." :
-                        searchType === 'cashier' ? "Staff name..." :
-                          searchType === 'product' ? "Product name..." :
-                            "Search orders..."
-                  }
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-transparent outline-none font-bold text-gray-700 placeholder:text-gray-400 placeholder:font-medium text-sm"
-                />
-              </div>
+              <form onSubmit={handleOrderSearch} className="flex-1 flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder={
+                      searchType === 'id' ? "Order #..." :
+                        searchType === 'amount' ? "Exact amount..." :
+                          searchType === 'cashier' ? "Staff name..." :
+                            searchType === 'product' ? "Product name..." :
+                              "Search orders..."
+                    }
+                    value={searchQuery}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSearchQuery(val);
+                      if (!val.trim() && submittedQuery) {
+                        setSubmittedQuery('');
+                        setSearchResults([]);
+                        setIsSearching(false);
+                      }
+                    }}
+                    className="w-full pl-10 pr-9 py-2.5 bg-white border border-gray-200 rounded-xl outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 font-bold text-gray-700 placeholder:text-gray-400 placeholder:font-medium text-sm transition-all"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors p-0.5 rounded-full hover:bg-gray-100"
+                      title="Clear search"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                {isSearching && (
+                  <div className="shrink-0 flex items-center px-1" title="Searching...">
+                    <div className="h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  aria-label="Search orders"
+                  title="Search orders (Enter)"
+                  className="shrink-0 h-[42px] px-4 flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black text-xs transition-all shadow-md shadow-blue-500/20"
+                >
+                  <Search className="h-4 w-4" />
+                  <span>Search</span>
+                </button>
+              </form>
             </div>
 
             {/* Processor Filter */}
@@ -566,48 +682,12 @@ const Dashboard = () => {
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {filteredOrders.length > 0 ? (
-                  filteredOrders.map((order, idx) => (
-                    <tr
-                      key={idx}
-                      onClick={() => setSelectedOrder(order)}
-                      className="group hover:bg-blue-50/30 transition-all duration-200 cursor-pointer"
-                    >
-                      <td className="px-8 py-5">
-                        <span className="font-mono text-[11px] font-bold text-gray-400 bg-gray-100 px-2 py-1 rounded-md border border-gray-200 group-hover:bg-white group-hover:border-blue-200 group-hover:text-blue-600 transition-colors">
-                          #{order.id}
-                        </span>
-                      </td>
-                      <td className="px-8 py-5">
-                        <div className="flex items-center gap-3">
-                          <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-black text-xs ${order.processorRole === 'admin' ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-600'}`}>
-                            {order.processedBy[0].toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="font-black text-gray-900 leading-none">{order.processedBy}</p>
-                            <span className={`text-[9px] font-black uppercase tracking-tighter ${order.processorRole === 'admin' ? 'text-blue-500' : 'text-gray-400'}`}>
-                              {order.processorRole || 'System'}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-8 py-5">
-                        <span className="font-black text-gray-900 flex items-center gap-2">
-                          {order.itemCount} {order.itemCount === 1 ? 'Item' : 'Items'}
-                          {order.itemCount > 5 && <span className="bg-indigo-50 text-indigo-600 text-[9px] px-1.5 py-0.5 rounded font-black border border-indigo-100 shadow-sm">BULK</span>}
-                        </span>
-                      </td>
-                      <td className="px-8 py-5">
-                        <span className={`text-base font-black ${order.total > 0 ? 'text-green-600' : 'text-red-600'}`}>{Number(order.total)} PKR </span>
-                      </td>
-                      <td className="px-8 py-5">
-                        <div className="flex items-center gap-3">
-                          <div className="text-right">
-                            <p className="text-sm font-black text-gray-900 leading-none">{new Date(order.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
-                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter mt-1">{new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
+                  filteredOrders.map((order) => (
+                    <OrderRow
+                      key={order.id}
+                      order={order}
+                      onSelect={handleSelectOrder}
+                    />
                   ))
                 ) : (
                   <tr>
