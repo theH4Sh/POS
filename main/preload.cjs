@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("api", {
   createOrder: (data) => ipcRenderer.invoke("order:create", data),
   listLowStockAlerts: () => ipcRenderer.invoke("medicine:lowStock"),
   getDashboardStats: (params) => ipcRenderer.invoke("getDashboardStats", params),
+  searchOrders: (params) => ipcRenderer.invoke("orders:search", params),
   getSettings: () => ipcRenderer.invoke("settings:get"),
   updateSetting: (data) => ipcRenderer.invoke("settings:update", data),
   exportOrders: (data) => ipcRenderer.invoke("orders:export", data),

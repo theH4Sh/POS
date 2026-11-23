@@ -619,52 +619,61 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
     const products = db.prepare(`SELECT * FROM products`).all();
 
     // Get orders within date range (with user info)
-    let orders = db.prepare(`
-      SELECT o.*, u.username as processedBy, u.role as processorRole
-      FROM orders o
-      LEFT JOIN users u ON o.userId = u.id
-    `).all();
+   // Get orders within date range (SQLite handles filtering)
+    console.time("Analytics: SQL query");
+    let orders;
 
-    if (period !== "overall") {
-      orders = orders.filter((order) => {
-        const orderDate = new Date(order.createdAt);
-        return orderDate >= startDate && orderDate <= endDate;
-      });
+    if (period === "overall") {
+      orders = db.prepare(`
+        SELECT
+          o.*,
+          u.username AS processedBy,
+          u.role AS processorRole
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        ORDER BY o.createdAt DESC
+      `).all();
+    } else {
+      orders = db.prepare(`
+        SELECT
+          o.*,
+          u.username AS processedBy,
+          u.role AS processorRole
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        WHERE o.createdAt >= ? AND o.createdAt < ?
+        ORDER BY o.createdAt DESC
+      `).all(
+        startDate.toISOString(),
+        new Date(endDate.getTime() + 1).toISOString()
+      );
     }
 
-    // Calculate stats
+    console.timeEnd("Analytics: SQL query");
+
+    console.log("Analytics orders fetched:", orders.length);
+    console.log("Latest order date:", orders[0]?.createdAt);
+
+    console.time("Analytics: JS calculations");
+
+    // Calculate everything in one pass
     let totalRevenue = 0;
     let totalCost = 0;
-    let totalOrders = orders.length;
-    let recentOrders = [];
+    const totalOrders = orders.length;
 
-    orders.forEach((order) => {
-      const items = JSON.parse(order.items || '[]');
-      totalRevenue += parseFloat(order.total || 0);
-
-      items.forEach((item) => {
-        totalCost += parseFloat(item.purchasePrice || 0) * item.quantity;
-      });
-
-      recentOrders.push({
-        id: order.id,
-        total: order.total,
-        discount: order.discount || 0,
-        itemCount: items.length,
-        items: items, // Include full items for display
-        createdAt: order.createdAt,
-        processedBy: order.processedBy || "System",
-        processorRole: order.processorRole || ""
-      });
-    });
-
-    recentOrders = recentOrders.reverse(); // Return all orders for the period, reversed (newest first)
-
-    // Get top products by sales
+    const recentOrders = [];
     const productSales = {};
-    orders.forEach((order) => {
-      const items = JSON.parse(order.items || '[]');
-      items.forEach((item) => {
+
+    for (const order of orders) {
+      const items = JSON.parse(order.items || "[]");
+
+      totalRevenue += Number(order.total || 0);
+
+      for (const item of items) {
+        const quantity = Number(item.quantity || 0);
+
+        totalCost += Number(item.purchasePrice || 0) * quantity;
+
         if (!productSales[item.id]) {
           productSales[item.id] = {
             name: item.name,
@@ -673,14 +682,30 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
             revenue: 0,
           };
         }
+
         productSales[item.id].orders += 1;
-        productSales[item.id].revenue += parseFloat(item.salePrice) * item.quantity;
+        productSales[item.id].revenue +=
+          Number(item.salePrice || 0) * quantity;
+      }
+
+      recentOrders.push({
+        id: order.id,
+        total: order.total,
+        discount: order.discount || 0,
+        itemCount: items.length,
+        items,
+        createdAt: order.createdAt,
+        processedBy: order.processedBy || "System",
+        processorRole: order.processorRole || ""
       });
-    });
+    }
 
     const topProducts = Object.values(productSales)
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 5);
+
+    console.timeEnd("Analytics: JS calculations");
+
 
     // Get low stock thresholds
     const allSettings = db.prepare("SELECT key, value FROM settings").all();
@@ -705,10 +730,121 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
         lowStockCount,
       },
       topProducts,
-      recentOrders,
+      // Only send the latest 100 orders to React
+      recentOrders: recentOrders.slice(0, 100),
     };
   } catch (err) {
     console.error("Error getting dashboard stats:", err);
+    throw err;
+  }
+});
+
+// Search orders across the ENTIRE database
+ipcMain.handle("orders:search", (_, params = {}) => {
+  try {
+    const {
+      query = "",
+      searchType = "all",
+      filterProcessor = "all",
+    } = params;
+
+    const normalizedQuery = String(query)
+      .trim()
+      .toLowerCase()
+      .replace(/^#/, "");
+
+    // Don't return the entire database for an empty search
+    if (!normalizedQuery) return [];
+
+    // Fetch all orders, newest first
+    const orders = db.prepare(`
+      SELECT
+        o.*,
+        u.username AS processedBy,
+        u.role AS processorRole
+      FROM orders o
+      LEFT JOIN users u ON o.userId = u.id
+      ORDER BY o.createdAt DESC
+    `).all();
+
+    const matchingOrders = [];
+
+    for (const order of orders) {
+      const processedBy = order.processedBy || "System";
+
+      // Apply cashier filter
+      if (
+        filterProcessor !== "all" &&
+        processedBy !== filterProcessor
+      ) {
+        continue;
+      }
+
+      let items = [];
+
+      try {
+        items = JSON.parse(order.items || "[]");
+      } catch (err) {
+        console.error(`Invalid items JSON for order ${order.id}`);
+      }
+
+      const matchesProduct = items.some(item =>
+        String(item.name || "")
+          .toLowerCase()
+          .includes(normalizedQuery)
+      );
+
+      let matches = false;
+
+      switch (searchType) {
+        case "id":
+          matches = String(order.id).includes(normalizedQuery);
+          break;
+
+        case "amount":
+          matches = String(order.total).includes(normalizedQuery);
+          break;
+
+        case "cashier":
+          matches = processedBy.toLowerCase().includes(normalizedQuery);
+          break;
+
+        case "product":
+          matches = matchesProduct;
+          break;
+
+        case "all":
+        default:
+          matches =
+            String(order.id).includes(normalizedQuery) ||
+            String(order.total).includes(normalizedQuery) ||
+            processedBy.toLowerCase().includes(normalizedQuery) ||
+            matchesProduct;
+          break;
+      }
+
+      if (matches) {
+        matchingOrders.push({
+          id: order.id,
+          total: order.total,
+          discount: order.discount || 0,
+          itemCount: items.length,
+          items,
+          createdAt: order.createdAt,
+          processedBy,
+          processorRole: order.processorRole || "",
+        });
+      }
+    }
+
+    console.log(
+      `Order search: "${normalizedQuery}" → ${matchingOrders.length} matches from ${orders.length} orders`
+    );
+
+    return matchingOrders;
+
+  } catch (err) {
+    console.error("Error searching orders:", err);
     throw err;
   }
 });

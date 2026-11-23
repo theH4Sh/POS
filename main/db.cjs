@@ -142,6 +142,20 @@ try {
   console.error("Migration error:", err);
 }
 
+// Step 5.1: Create database indexes
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_orders_createdAt
+  ON orders(createdAt);
+
+  CREATE INDEX IF NOT EXISTS idx_orders_userId
+  ON orders(userId);
+
+  CREATE INDEX IF NOT EXISTS idx_products_barcode
+  ON products(barcode);
+`);
+
+console.log("✓ Database indexes initialized");
+
 // Step 6: Initialize ORM
 const orm = drizzle(db);
 
