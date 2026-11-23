@@ -216,14 +216,24 @@ const Dashboard = () => {
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
-    if (filteredOrders.length === 0) {
+    if (stats.totalOrders === 0 && filteredOrders.length === 0) {
       toast.error("No data to export!");
       return;
     }
 
     setExporting(true);
     try {
-      const result = await window.api.exportOrders({ orders: filteredOrders });
+      const exportParams = {
+        period,
+        year: selectedYear,
+        month: selectedMonth,
+        date: selectedDate,
+        filterProcessor,
+        query: submittedQuery,
+        searchType,
+      };
+
+      const result = await window.api.exportOrders(exportParams);
       if (result.success) {
         toast.success("Excel file saved successfully!");
       } else if (result.message !== "Export cancelled") {
@@ -556,7 +566,7 @@ const Dashboard = () => {
             <div className="flex items-center gap-3">
               <button
                 onClick={handleExport}
-                disabled={exporting || recentOrders.length === 0}
+                disabled={exporting || (stats.totalOrders === 0 && filteredOrders.length === 0)}
                 className="flex items-center gap-2.5 px-6 py-2.5 bg-green-600 text-white rounded-2xl font-black text-sm hover:bg-green-700 transition-all shadow-xl shadow-green-500/20 active:scale-95 disabled:opacity-50 disabled:active:scale-100 group"
               >
                 {exporting ? (

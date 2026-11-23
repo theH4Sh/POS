@@ -892,15 +892,150 @@ ipcMain.handle("orders:search", (_, params = {}) => {
   }
 });
 
-ipcMain.handle("orders:export", async (_, data) => {
+ipcMain.handle("orders:export", async (_, data = {}) => {
   try {
     if (!currentUser || currentUser.role !== "admin") {
       return { success: false, message: "Unauthorized - admin only" };
     }
 
-    const { orders: exportData } = data;
+    let exportData = [];
+
+    // If explicit order objects are passed directly without query params
+    if (Array.isArray(data.orders) && data.orders.length > 0 && !data.period) {
+      exportData = data.orders;
+    } else {
+      // Query database directly for the full dataset according to period and filters
+      const {
+        period = "daily",
+        year,
+        month,
+        date,
+        filterProcessor = "all",
+        query = "",
+        searchType = "all",
+      } = data;
+
+      const now = new Date();
+      let startDate = null;
+      let endDate = null;
+
+      if (period === "daily") {
+        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      } else if (period === "monthly") {
+        startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      } else if (period === "yearly") {
+        startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+      } else if (period === "custom-year" && year) {
+        startDate = new Date(year, 0, 1, 0, 0, 0, 0);
+        endDate = new Date(year, 11, 31, 23, 59, 59, 999);
+      } else if (period === "custom-month" && year !== undefined && month !== undefined) {
+        startDate = new Date(year, month, 1, 0, 0, 0, 0);
+        endDate = new Date(year, month + 1, 0, 23, 59, 59, 999);
+      } else if (period === "custom-date" && date) {
+        startDate = new Date(date);
+        startDate.setHours(0, 0, 0, 0);
+        endDate = new Date(date);
+        endDate.setHours(23, 59, 59, 999);
+      }
+      // Note: for "overall", startDate and endDate remain null (full database history)
+
+      const whereClauses = [];
+      const bindings = [];
+
+      if (startDate && endDate) {
+        whereClauses.push("o.createdAt >= ? AND o.createdAt <= ?");
+        bindings.push(startDate.toISOString(), endDate.toISOString());
+      }
+
+      if (filterProcessor && filterProcessor !== "all") {
+        whereClauses.push("COALESCE(u.username, 'System') = ?");
+        bindings.push(filterProcessor);
+      }
+
+      const normalizedQuery = String(query)
+        .trim()
+        .toLowerCase()
+        .replace(/^#/, "");
+
+      if (normalizedQuery) {
+        const likePattern = `%${normalizedQuery}%`;
+        switch (searchType) {
+          case "id":
+            whereClauses.push("CAST(o.id AS TEXT) LIKE ?");
+            bindings.push(likePattern);
+            break;
+          case "amount":
+            whereClauses.push("CAST(o.total AS TEXT) LIKE ?");
+            bindings.push(likePattern);
+            break;
+          case "cashier":
+            whereClauses.push("LOWER(COALESCE(u.username, 'System')) LIKE ?");
+            bindings.push(likePattern);
+            break;
+          case "product":
+            whereClauses.push("LOWER(o.items) LIKE ?");
+            bindings.push(likePattern);
+            break;
+          case "all":
+          default:
+            whereClauses.push(`(
+              CAST(o.id AS TEXT) LIKE ?
+              OR CAST(o.total AS TEXT) LIKE ?
+              OR LOWER(COALESCE(u.username, 'System')) LIKE ?
+              OR LOWER(o.items) LIKE ?
+            )`);
+            bindings.push(likePattern, likePattern, likePattern, likePattern);
+            break;
+        }
+      }
+
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+      const querySql = `
+        SELECT
+          o.*,
+          u.username AS processedBy,
+          u.role AS processorRole
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        ${whereSql}
+        ORDER BY o.createdAt DESC
+      `;
+
+      const rows = db.prepare(querySql).all(...bindings);
+
+      for (const row of rows) {
+        let items = [];
+        try {
+          items = JSON.parse(row.items || "[]");
+        } catch (err) {
+          console.error(`Invalid items JSON for order ${row.id}:`, err);
+        }
+
+        if (normalizedQuery && searchType === "product") {
+          const matchesProduct = items.some(item =>
+            String(item.name || "").toLowerCase().includes(normalizedQuery)
+          );
+          if (!matchesProduct) continue;
+        }
+
+        exportData.push({
+          id: row.id,
+          total: row.total,
+          discount: row.discount || 0,
+          itemCount: items.length,
+          items,
+          createdAt: row.createdAt,
+          processedBy: row.processedBy || "System",
+          processorRole: row.processorRole || "",
+        });
+      }
+    }
+
     if (!exportData || exportData.length === 0) {
-      return { success: false, message: "No data to export" };
+      return { success: false, message: "No data to export for the selected period" };
     }
 
     // Prepare Summary Sheet & Calculate Totals
@@ -963,7 +1098,7 @@ ipcMain.handle("orders:export", async (_, data) => {
       { "Metric": "Total Expenses (Cost of Goods)", "Value": totalCost },
       { "Metric": "Total Discounts Given", "Value": totalDiscount },
       { "Metric": "Net Profit/Loss", "Value": totalRevenue - totalCost },
-      { "Metric": "Average Order Value", "Value": totalRevenue / exportData.length },
+      { "Metric": "Average Order Value", "Value": exportData.length > 0 ? totalRevenue / exportData.length : 0 },
       { "Metric": "Total Orders Exported", "Value": exportData.length }
     ];
 
@@ -976,9 +1111,10 @@ ipcMain.handle("orders:export", async (_, data) => {
     XLSX.utils.book_append_sheet(wb, wsSummary, "Orders Summary");
     XLSX.utils.book_append_sheet(wb, wsItemized, "Itemized Details");
 
+    const exportPeriodName = data.period || "export";
     const { filePath } = await dialog.showSaveDialog(mainWindow, {
       title: "Export Analytics Data",
-      defaultPath: path.join(app.getPath("documents"), `Pharmacy_Export_${new Date().toISOString().split('T')[0]}.xlsx`),
+      defaultPath: path.join(app.getPath("documents"), `Pharmacy_${exportPeriodName}_${new Date().toISOString().split('T')[0]}.xlsx`),
       filters: [{ name: "Excel Files", extensions: ["xlsx"] }]
     });
 
