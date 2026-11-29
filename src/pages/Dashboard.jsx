@@ -124,7 +124,12 @@ const Dashboard = () => {
   const [searchType, setSearchType] = useState('all'); // all, id, amount, cashier, product
   const [filterProcessor, setFilterProcessor] = useState('all');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [searchHasMore, setSearchHasMore] = useState(false);
+  const [recentTotal, setRecentTotal] = useState(0);
+  const [recentHasMore, setRecentHasMore] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   // Search execution ONLY when user submits query (hits Enter or clicks Search button)
   useEffect(() => {
@@ -133,6 +138,8 @@ const Dashboard = () => {
 
     if (!query) {
       setSearchResults([]);
+      setSearchTotal(0);
+      setSearchHasMore(false);
       setIsSearching(false);
       return;
     }
@@ -146,6 +153,7 @@ const Dashboard = () => {
           filterProcessor,
           period,
           limit: 100,
+          offset: 0,
         };
 
         if (period === "custom-year") {
@@ -158,13 +166,18 @@ const Dashboard = () => {
 
         const results = await window.api.searchOrders(params);
         if (!cancelled) {
-          setSearchResults(results || []);
+          const list = Array.isArray(results) ? results : (results?.orders || []);
+          setSearchResults(list);
+          setSearchTotal(typeof results?.total === 'number' ? results.total : list.length);
+          setSearchHasMore(typeof results?.hasMore === 'boolean' ? results.hasMore : list.length >= 100);
           setIsSearching(false);
         }
       } catch (err) {
         if (!cancelled) {
           console.error("Error searching orders:", err);
           setSearchResults([]);
+          setSearchTotal(0);
+          setSearchHasMore(false);
           setIsSearching(false);
         }
       }
@@ -183,6 +196,8 @@ const Dashboard = () => {
     setSubmittedQuery(query);
     if (!query) {
       setSearchResults([]);
+      setSearchTotal(0);
+      setSearchHasMore(false);
       setIsSearching(false);
     }
   };
@@ -191,7 +206,75 @@ const Dashboard = () => {
     setSearchQuery('');
     setSubmittedQuery('');
     setSearchResults([]);
+    setSearchTotal(0);
+    setSearchHasMore(false);
     setIsSearching(false);
+  };
+
+  const handleLoadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+
+    try {
+      if (submittedQuery) {
+        let params = {
+          query: submittedQuery,
+          searchType,
+          filterProcessor,
+          period,
+          limit: 100,
+          offset: searchResults.length,
+        };
+
+        if (period === "custom-year") params = { ...params, year: selectedYear };
+        else if (period === "custom-month") params = { ...params, year: selectedYear, month: selectedMonth };
+        else if (period === "custom-date") params = { ...params, date: selectedDate };
+
+        const results = await window.api.searchOrders(params);
+        const newOrders = Array.isArray(results) ? results : (results?.orders || []);
+
+        setSearchResults(prev => [...prev, ...newOrders]);
+        if (typeof results?.hasMore === 'boolean') {
+          setSearchHasMore(results.hasMore);
+        } else {
+          setSearchHasMore(newOrders.length >= 100);
+        }
+        if (typeof results?.total === 'number') {
+          setSearchTotal(results.total);
+        }
+      } else {
+        let params = {
+          query: "",
+          searchType: "all",
+          filterProcessor,
+          period,
+          limit: 100,
+          offset: recentOrders.length,
+        };
+
+        if (period === "custom-year") params = { ...params, year: selectedYear };
+        else if (period === "custom-month") params = { ...params, year: selectedYear, month: selectedMonth };
+        else if (period === "custom-date") params = { ...params, date: selectedDate };
+
+        const results = await window.api.searchOrders(params);
+        const newOrders = Array.isArray(results) ? results : (results?.orders || []);
+
+        setRecentOrders(prev => [...prev, ...newOrders]);
+        if (typeof results?.total === 'number') {
+          setRecentTotal(results.total);
+        }
+        if (typeof results?.hasMore === 'boolean') {
+          setRecentHasMore(results.hasMore);
+        } else {
+          setRecentHasMore((recentOrders.length + newOrders.length) < (stats.totalOrders || 0));
+        }
+      }
+    } catch (err) {
+      console.error("Error loading more orders:", err);
+      toast.error("Failed to load more orders");
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   const uniqueProcessors = useMemo(() => {
@@ -207,6 +290,14 @@ const Dashboard = () => {
     if (filterProcessor === 'all') return list;
     return list.filter(order => order.processedBy === filterProcessor);
   }, [submittedQuery, searchResults, recentOrders, filterProcessor]);
+
+  const hasMoreOrders = submittedQuery
+    ? searchHasMore
+    : recentHasMore;
+
+  const totalOrderCount = submittedQuery
+    ? searchTotal
+    : recentTotal;
 
   const handleSelectOrder = useCallback((order) => {
     setSelectedOrder(order);
@@ -266,6 +357,11 @@ const Dashboard = () => {
         setStats(dashboardData.stats);
         setTopProducts(dashboardData.topProducts || []);
         setRecentOrders(dashboardData.recentOrders || []);
+        setRecentTotal(dashboardData.stats?.totalOrders || 0);
+        setRecentHasMore((dashboardData.recentOrders || []).length < (dashboardData.stats?.totalOrders || 0));
+        setSearchResults([]);
+        setSearchTotal(0);
+        setSearchHasMore(false);
       } catch (err) {
         console.error("Error loading dashboard:", err);
       } finally {
@@ -578,8 +674,8 @@ const Dashboard = () => {
               </button>
               <span className="text-xs font-bold text-gray-500">
                 {submittedQuery
-                  ? `${filteredOrders.length} matching records${filteredOrders.length === 100 ? " (top 100)" : ""}`
-                  : `${filteredOrders.length} of ${recentOrders.length} records`}
+                  ? `Showing ${filteredOrders.length} of ${totalOrderCount} matching orders`
+                  : `Showing ${filteredOrders.length} of ${totalOrderCount} orders`}
               </span>
             </div>
           </div>
@@ -712,6 +808,45 @@ const Dashboard = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Load More Bar */}
+          {filteredOrders.length > 0 && (
+            <div className="p-5 bg-gradient-to-r from-gray-50/80 via-white to-gray-50/80 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-blue-600 animate-pulse"></span>
+                <p className="text-xs font-bold text-gray-500">
+                  Showing <span className="font-black text-gray-900">{filteredOrders.length}</span> of{" "}
+                  <span className="font-black text-gray-900">{totalOrderCount}</span>{" "}
+                  {submittedQuery ? "matching orders" : "orders"}
+                </p>
+              </div>
+
+              {hasMoreOrders ? (
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  disabled={loadingMore}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-white hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 hover:border-blue-600 rounded-2xl font-black text-xs transition-all shadow-md shadow-blue-500/5 hover:shadow-blue-500/20 active:scale-95 flex items-center justify-center gap-2 group disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {loadingMore ? (
+                    <>
+                      <div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                      <span>Loading orders...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-4 w-4 group-hover:translate-y-0.5 transition-transform" />
+                      <span>Load More Orders (+100)</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 text-xs font-bold text-gray-400 bg-gray-100/70 px-4 py-2 rounded-xl border border-gray-200">
+                  <span>All {totalOrderCount} orders loaded</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

@@ -739,7 +739,7 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
   }
 });
 
-// Search orders across the database with indexed SQL filtering and limit
+// Search orders across the database with indexed SQL filtering, pagination, and limit
 ipcMain.handle("orders:search", (_, params = {}) => {
   try {
     const {
@@ -751,15 +751,13 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       month,
       date,
       limit = 100,
+      offset = 0,
     } = params;
 
     const normalizedQuery = String(query)
       .trim()
       .toLowerCase()
       .replace(/^#/, "");
-
-    // Don't return results for an empty search
-    if (!normalizedQuery) return [];
 
     const now = new Date();
     let startDate = null;
@@ -802,59 +800,97 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       bindings.push(filterProcessor);
     }
 
-    // Filter by search query in SQLite
-    const likePattern = `%${normalizedQuery}%`;
+    // Filter by search query in SQLite (if provided)
+    if (normalizedQuery) {
+      const likePattern = `%${normalizedQuery}%`;
 
-    switch (searchType) {
-      case "id":
-        whereClauses.push("CAST(o.id AS TEXT) LIKE ?");
-        bindings.push(likePattern);
-        break;
+      switch (searchType) {
+        case "id":
+          whereClauses.push("CAST(o.id AS TEXT) LIKE ?");
+          bindings.push(likePattern);
+          break;
 
-      case "amount":
-        whereClauses.push("CAST(o.total AS TEXT) LIKE ?");
-        bindings.push(likePattern);
-        break;
+        case "amount":
+          whereClauses.push("CAST(o.total AS TEXT) LIKE ?");
+          bindings.push(likePattern);
+          break;
 
-      case "cashier":
-        whereClauses.push("LOWER(COALESCE(u.username, 'System')) LIKE ?");
-        bindings.push(likePattern);
-        break;
+        case "cashier":
+          whereClauses.push("LOWER(COALESCE(u.username, 'System')) LIKE ?");
+          bindings.push(likePattern);
+          break;
 
-      case "product":
-        whereClauses.push("LOWER(o.items) LIKE ?");
-        bindings.push(likePattern);
-        break;
+        case "product":
+          // Exact item-name matching is completed below because SQLite JSON text is unstructured.
+          break;
 
-      case "all":
-      default:
-        whereClauses.push(`(
-          CAST(o.id AS TEXT) LIKE ?
-          OR CAST(o.total AS TEXT) LIKE ?
-          OR LOWER(COALESCE(u.username, 'System')) LIKE ?
-          OR LOWER(o.items) LIKE ?
-        )`);
-        bindings.push(likePattern, likePattern, likePattern, likePattern);
-        break;
+        case "all":
+        default:
+          whereClauses.push(`(
+            CAST(o.id AS TEXT) LIKE ?
+            OR CAST(o.total AS TEXT) LIKE ?
+            OR LOWER(COALESCE(u.username, 'System')) LIKE ?
+            OR LOWER(o.items) LIKE ?
+          )`);
+          bindings.push(likePattern, likePattern, likePattern, likePattern);
+          break;
+      }
     }
 
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
-    const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 200));
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 100, 500));
+    const safeOffset = Math.max(0, Number(offset) || 0);
 
-    const querySql = `
-      SELECT
-        o.*,
-        u.username AS processedBy,
-        u.role AS processorRole
-      FROM orders o
-      LEFT JOIN users u ON o.userId = u.id
-      ${whereSql}
-      ORDER BY o.createdAt DESC
-      LIMIT ?
-    `;
-    bindings.push(safeLimit);
+    let totalCount = 0;
+    let rows = [];
 
-    const rows = db.prepare(querySql).all(...bindings);
+    if (normalizedQuery && searchType === "product") {
+      const candidateRows = db.prepare(`
+        SELECT
+          o.*,
+          u.username AS processedBy,
+          u.role AS processorRole
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        ${whereSql}
+        ORDER BY o.createdAt DESC
+      `).all(...bindings);
+
+      rows = candidateRows.filter((row) => {
+        try {
+          const items = JSON.parse(row.items || "[]");
+          return items.some(item =>
+            String(item.name || "").toLowerCase().includes(normalizedQuery)
+          );
+        } catch (err) {
+          return false;
+        }
+      });
+      totalCount = rows.length;
+      rows = rows.slice(safeOffset, safeOffset + safeLimit);
+    } else {
+      const countSql = `
+        SELECT COUNT(*) as count
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        ${whereSql}
+      `;
+      const countRow = db.prepare(countSql).get(...bindings);
+      totalCount = countRow ? countRow.count : 0;
+
+      const querySql = `
+        SELECT
+          o.*,
+          u.username AS processedBy,
+          u.role AS processorRole
+        FROM orders o
+        LEFT JOIN users u ON o.userId = u.id
+        ${whereSql}
+        ORDER BY o.createdAt DESC
+        LIMIT ? OFFSET ?
+      `;
+      rows = db.prepare(querySql).all(...bindings, safeLimit, safeOffset);
+    }
 
     const matchingOrders = [];
     for (const row of rows) {
@@ -866,7 +902,7 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       }
 
       // If searchType is product, confirm the item name matches
-      if (searchType === "product") {
+      if (normalizedQuery && searchType === "product") {
         const matchesProduct = items.some(item =>
           String(item.name || "").toLowerCase().includes(normalizedQuery)
         );
@@ -885,7 +921,11 @@ ipcMain.handle("orders:search", (_, params = {}) => {
       });
     }
 
-    return matchingOrders;
+    return {
+      orders: matchingOrders,
+      total: totalCount,
+      hasMore: (safeOffset + rows.length) < totalCount,
+    };
   } catch (err) {
     console.error("Error searching orders:", err);
     throw err;
@@ -976,8 +1016,7 @@ ipcMain.handle("orders:export", async (_, data = {}) => {
             bindings.push(likePattern);
             break;
           case "product":
-            whereClauses.push("LOWER(o.items) LIKE ?");
-            bindings.push(likePattern);
+            // Exact item-name matching is completed below because SQLite JSON text is unstructured.
             break;
           case "all":
           default:
