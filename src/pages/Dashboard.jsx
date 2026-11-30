@@ -1,6 +1,6 @@
 /* eslint-disable no-unused-vars */
 import React, { useEffect, useState, useMemo, useCallback } from "react";
-import { TrendingUp, ShoppingCart, DollarSign, AlertCircle, Package, Calendar, X, Receipt, Search, Filter, FileSpreadsheet, ChevronDown, Users } from "lucide-react";
+import { TrendingUp, ShoppingCart, DollarSign, AlertCircle, Package, Calendar, X, Receipt, Search, Filter, FileSpreadsheet, ChevronDown, Users, Printer } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import { useAuth } from "../context/AuthContext";
@@ -123,6 +123,8 @@ const Dashboard = () => {
   const [topProducts, setTopProducts] = useState([]);
   const [recentOrders, setRecentOrders] = useState([]);
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [reprintOrder, setReprintOrder] = useState(null);
+  const [ntnNumber, setNtnNumber] = useState("");
 
   // Search and Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -397,6 +399,22 @@ const Dashboard = () => {
     if (period === "custom-date") return new Date(selectedDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     return periodLabels[period];
   };
+
+  const handleReprint = useCallback(() => {
+    if (!selectedOrder) return;
+
+    setReprintOrder(selectedOrder);
+    setTimeout(() => {
+      window.print();
+      setTimeout(() => setReprintOrder(null), 500);
+    }, 100);
+  }, [selectedOrder]);
+
+  useEffect(() => {
+    window.api.getSettings()
+      .then((settings) => setNtnNumber(settings?.ntnNumber || ""))
+      .catch((err) => console.error("Error loading NTN setting:", err));
+  }, []);
 
   return (
     <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-slate-50 via-blue-50/30 to-indigo-100/50 p-8">
@@ -873,12 +891,21 @@ const Dashboard = () => {
                   <p className="text-blue-100 text-sm font-bold mt-0.5">Order ID: #{selectedOrder.id}</p>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="p-2 hover:bg-white/20 rounded-xl transition-colors"
-              >
-                <X className="h-6 w-6 text-white" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleReprint}
+                  className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-white font-black text-sm transition-colors"
+                >
+                  <Printer className="h-4 w-4" />
+                  Reprint
+                </button>
+                <button
+                  onClick={() => setSelectedOrder(null)}
+                  className="p-2 hover:bg-white/20 rounded-xl transition-colors"
+                >
+                  <X className="h-6 w-6 text-white" />
+                </button>
+              </div>
             </div>
 
             {/* Content */}
@@ -991,6 +1018,84 @@ const Dashboard = () => {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {reprintOrder && (
+        <div id="reprint-area" className="p-6 pb-8 bg-white text-black font-mono text-[14px]">
+          <div className="text-center mb-6">
+            <div className="text-4xl font-black tracking-tighter leading-none">SHAH G</div>
+            <div className="text-[14px] font-black tracking-[0.25em] mt-2 uppercase border-y-2 border-black py-1.5 px-6">Medical Store</div>
+            <div className="text-[15px] font-black uppercase tracking-[0.1em] mt-5">Official Receipt</div>
+            {Number(reprintOrder.total) < 0 && (
+              <div className="inline-block border-2 border-red-600 text-red-600 font-bold px-2 py-1 mt-2">*** REFUND ***</div>
+            )}
+            <div className="font-black mt-3">{new Date(reprintOrder.createdAt).toLocaleString()}</div>
+            <div className="font-black mt-3 uppercase leading-relaxed">
+              Main Street, Madina Town<br />
+              Bhara Kahu, Islamabad<br />
+              PH: 0313-5259204<br />
+              {ntnNumber ? `NTN: ${ntnNumber}` : ""}
+            </div>
+          </div>
+
+          <div className="border-b-2 border-dashed border-black my-4"></div>
+          <div className="flex font-black border-b-2 border-dashed border-black mb-3 pb-1 uppercase">
+            <div className="flex-1">Item</div>
+            <div className="w-12 text-center">Qty</div>
+            <div className="w-16 text-right">Price</div>
+            <div className="w-16 text-right">Total</div>
+          </div>
+
+          <div className="space-y-2 mb-4">
+            {reprintOrder.items?.map((item, idx) => (
+              <div key={idx} className="flex font-black leading-snug">
+                <div className="flex-1 pr-1 truncate">{item.name}</div>
+                <div className="w-12 text-center">{item.quantity}</div>
+                <div className="w-16 text-right">{Math.round(Number(item.salePrice))}</div>
+                <div className="w-16 text-right">{Math.round(Number(item.salePrice) * Number(item.quantity))}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="border-b-2 border-dashed border-gray-300 my-4"></div>
+          {Number(reprintOrder.discount || 0) > 0 && (
+            <div className="space-y-1 text-right">
+              <div className="flex justify-between font-black">
+                <span>Subtotal</span>
+                <span>{reprintOrder.items?.reduce((sum, item) => sum + Number(item.salePrice) * Number(item.quantity), 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between font-black border-b-2 border-dashed border-black pb-1">
+                <span>Discount</span>
+                <span>-{Number(reprintOrder.discount).toLocaleString()}</span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-between items-end mt-4 pt-4 border-t-2 border-black">
+            <span className="font-black text-2xl uppercase">Total</span>
+            <span className="font-black text-5xl tracking-tighter">{Math.abs(Number(reprintOrder.total)).toLocaleString()}</span>
+          </div>
+
+          <div className="mt-4 space-y-1 font-black">
+            <div className="flex justify-between border-t-2 border-dashed border-gray-300 pt-3">
+              <span>Cash In</span>
+              <span>{Number(reprintOrder.cashIn || 0).toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Cash Out</span>
+              <span>{Number(reprintOrder.cashOut || 0).toLocaleString()}</span>
+            </div>
+          </div>
+
+          <div className="text-center mt-10">
+            <p className="font-black text-xl uppercase border-y-2 border-dashed border-black py-2">Thank you!</p>
+            <p className="text-[16px] font-black mt-2">Please come again</p>
+          </div>
+          <div className="mt-10 pt-5 border-t-2 border-dashed border-black text-center">
+            <div className="font-black uppercase mb-2">Return Policy</div>
+            <div className="font-black leading-tight uppercase">Exchange/Return within 3 days<br />with original receipt.</div>
           </div>
         </div>
       )}

@@ -75,4 +75,27 @@
   .receipt-item {
     page-break-inside: avoid;
   }
+
+  #reprint-area {
+    display: block !important;
+    visibility: visible !important;
+    position: fixed !important;
+    top: 0 !important;
+    left: 4mm !important;
+    width: 72mm !important;
+    z-index: 99999 !important;
+    background: white !important;
+    color: black !important;
+  }
+
+  #reprint-area * {
+    visibility: visible !important;
+    color: black !important;
+    border-color: black !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  }
+}
+
+#reprint-area {
+  display: none;
 }
