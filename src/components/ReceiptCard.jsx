@@ -1,7 +1,8 @@
+import { memo } from "react";
 import { Printer } from "lucide-react";
 import "../App.css"
 
-const ReceiptCard = ({ cart, lastOrder, discount = 0 }) => {
+const ReceiptCard = ({ cart, lastOrder, discount = 0, amountReceived = "", ntnNumber = "" }) => {
   const subtotal = cart.reduce(
     (acc, item) => acc + parseFloat(item.salePrice) * item.quantity,
     0
@@ -9,16 +10,37 @@ const ReceiptCard = ({ cart, lastOrder, discount = 0 }) => {
 
   const discountAmount = (subtotal * discount / 100);
   const total = subtotal - discountAmount;
+  const liveCashIn = amountReceived === "" ? null : Number(amountReceived);
+  const liveChangeDue =
+    liveCashIn !== null && !Number.isNaN(liveCashIn) && total >= 0
+      ? Math.round(liveCashIn - total)
+      : null;
 
-  const displayOrder = lastOrder || {
-    items: cart,
-    total: Math.round(total),
-    originalTotal: Math.round(subtotal),
-    discount: discount,
-    discountAmount: Math.round(discountAmount),
-    date: new Date().toLocaleString(),
-    isRefund: total < 0,
-  };
+  const displayOrder = lastOrder
+    ? {
+        ...lastOrder,
+        ...(liveCashIn !== null
+          ? {
+              amountReceived: Math.round(liveCashIn),
+              cashIn: Math.round(liveCashIn),
+              cashOut: liveChangeDue !== null && liveChangeDue > 0 ? liveChangeDue : 0,
+              changeDue: liveChangeDue,
+            }
+          : {}),
+      }
+    : {
+        items: cart,
+        total: Math.round(total),
+        originalTotal: Math.round(subtotal),
+        discount: discount,
+        discountAmount: Math.round(discountAmount),
+        amountReceived: liveCashIn,
+        cashIn: liveCashIn !== null && !Number.isNaN(liveCashIn) ? Math.round(liveCashIn) : 0,
+        cashOut: liveChangeDue !== null && liveChangeDue > 0 ? liveChangeDue : 0,
+        changeDue: liveChangeDue,
+        date: new Date().toLocaleString(),
+        isRefund: total < 0,
+      };
 
   const handlePrint = () => {
     window.print();
@@ -66,7 +88,8 @@ const ReceiptCard = ({ cart, lastOrder, discount = 0 }) => {
               <div className="text-[14px] text-black mt-3 font-black uppercase text-center leading-relaxed">
                 Main Street, Madina Town<br />
                 Bhara Kahu, Islamabad<br />
-                PH: 0313-5259204
+                PH: 0313-5259204<br />
+                {ntnNumber ? `NTN: ${ntnNumber}` : ""}
               </div>
             </div>
 
@@ -124,21 +147,27 @@ const ReceiptCard = ({ cart, lastOrder, discount = 0 }) => {
               <span className="font-black text-5xl tracking-tighter">{displayOrder.total}</span>
             </div>
 
-            {/* Cash tendered / change */}
-            {displayOrder.amountReceived != null && (
-              <div className="mt-4 space-y-1 text-black font-black text-[14px]">
-                <div className="flex justify-between border-t-2 border-dashed border-gray-300 pt-3">
-                  <span>Cash Received</span>
-                  <span>{displayOrder.amountReceived}</span>
-                </div>
-                {displayOrder.changeDue != null && (
-                  <div className="flex justify-between">
-                    <span>{displayOrder.changeDue < 0 ? "Shortfall" : "Change"}</span>
-                    <span>{Math.abs(displayOrder.changeDue)}</span>
-                  </div>
-                )}
+            {/* Cash in / cash out */}
+            <div className="mt-4 space-y-1 text-black font-black text-[14px]">
+              <div className="flex justify-between border-t-2 border-dashed border-gray-300 pt-3">
+                <span>Cash In</span>
+                <span>{displayOrder.isRefund
+                  ? 0
+                  : Number(displayOrder.amountReceived ?? displayOrder.cashIn ?? 0)}</span>
               </div>
-            )}
+              <div className="flex justify-between">
+                <span>Cash Out</span>
+                <span>{displayOrder.isRefund
+                  ? Math.abs(Number(displayOrder.total || 0))
+                  : Number(displayOrder.cashOut ?? (displayOrder.changeDue != null && displayOrder.changeDue > 0 ? displayOrder.changeDue : 0))}</span>
+              </div>
+              {displayOrder.changeDue != null && displayOrder.changeDue < 0 && (
+                <div className="flex justify-between">
+                  <span>Shortfall</span>
+                  <span>{Math.abs(displayOrder.changeDue)}</span>
+                </div>
+              )}
+            </div>
 
             <div className="text-center mt-10 space-y-2">
               <p className="font-black text-xl uppercase text-black border-y-2 border-dashed border-black py-2">Thank you!</p>
@@ -178,4 +207,4 @@ const ReceiptCard = ({ cart, lastOrder, discount = 0 }) => {
   );
 };
 
-export default ReceiptCard;
+export default memo(ReceiptCard);

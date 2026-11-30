@@ -1,5 +1,5 @@
 import { Barcode, Search, AlertCircle, Loader, FlaskConical } from "lucide-react";
-import { useState, useRef, useEffect } from "react";
+import { memo, useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "react-hot-toast";
 
@@ -290,4 +290,4 @@ const ScanProductsCard = ({ onProductScanned, barcodeRef, searchRef, lowStockThr
   );
 };
 
-export default ScanProductsCard;
+export default memo(ScanProductsCard);

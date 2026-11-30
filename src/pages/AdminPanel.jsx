@@ -355,6 +355,34 @@ export default function AdminPanel() {
                 </button>
               </div>
 
+              {/* NTN Number Setting */}
+              <div className="flex items-center justify-between p-6 bg-gray-50 rounded-2xl border border-gray-100 transition-all hover:border-blue-200">
+                <div className="flex items-center gap-4">
+                  <div className="p-3 bg-white rounded-xl shadow-sm border border-gray-100">
+                    <Activity className="h-6 w-6 text-gray-600" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900">NTN Number</h3>
+                    <p className="text-sm text-gray-400 font-medium">Shown on every printed receipt</p>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={settings.ntnNumber || ""}
+                  placeholder="Enter NTN number"
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    setSettings(prev => ({ ...prev, ntnNumber: val }));
+                    try {
+                      await window.api.updateSetting({ key: "ntnNumber", value: val });
+                    } catch (err) {
+                      toast.error("Failed to save NTN number");
+                    }
+                  }}
+                  className="w-44 px-3 py-2.5 bg-white border border-gray-200 rounded-xl focus:border-blue-500 outline-none font-bold text-gray-700 text-sm"
+                />
+              </div>
+
               {/* Low Stock Threshold Setting */}
               <div className="md:col-span-2 space-y-6">
                 <div className="flex items-center gap-4 mb-4">

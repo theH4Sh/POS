@@ -1,5 +1,5 @@
 import { ShoppingCart, Trash2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 
 const CartItemsCard = ({
   cart,
@@ -352,4 +352,4 @@ const CartItemsCard = ({
   );
 };
 
-export default CartItemsCard;
+export default memo(CartItemsCard);

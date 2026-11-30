@@ -543,6 +543,9 @@ ipcMain.handle("order:create", (_, data) => {
     // Attribution logic
     const userId = data.operatorId || currentUser?.id || null;
 
+    const cashIn = isRefund ? 0 : Math.max(0, Math.round(Number(data.cashIn) || 0));
+    const cashOut = Math.max(0, Math.round(Number(data.cashOut) || 0));
+
     // Insert order
     console.log("Order Attribution Trace:");
     console.log("- Provided Operator ID (Frontend):", data.operatorId);
@@ -550,9 +553,9 @@ ipcMain.handle("order:create", (_, data) => {
     console.log("- Final userId used for INSERT:", userId);
 
     const orderResult = db.prepare(`
-      INSERT INTO orders (items, total, userId, discount, createdAt)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(JSON.stringify(data.items), data.total.toString(), userId, data.discount || 0, new Date().toISOString());
+      INSERT INTO orders (items, total, userId, discount, cashIn, cashOut, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(JSON.stringify(data.items), data.total.toString(), userId, data.discount || 0, cashIn.toString(), cashOut.toString(), new Date().toISOString());
 
     console.log("- Order ID Created:", orderResult.lastInsertRowid);
 
@@ -692,6 +695,8 @@ ipcMain.handle("getDashboardStats", (_, params = "monthly") => {
         id: order.id,
         total: order.total,
         discount: order.discount || 0,
+        cashIn: Number(order.cashIn || 0),
+        cashOut: Number(order.cashOut || 0),
         itemCount: items.length,
         items,
         createdAt: order.createdAt,
@@ -913,6 +918,8 @@ ipcMain.handle("orders:search", (_, params = {}) => {
         id: row.id,
         total: row.total,
         discount: row.discount || 0,
+        cashIn: Number(row.cashIn || 0),
+        cashOut: Number(row.cashOut || 0),
         itemCount: items.length,
         items,
         createdAt: row.createdAt,
@@ -1064,6 +1071,8 @@ ipcMain.handle("orders:export", async (_, data = {}) => {
           id: row.id,
           total: row.total,
           discount: row.discount || 0,
+          cashIn: Number(row.cashIn || 0),
+          cashOut: Number(row.cashOut || 0),
           itemCount: items.length,
           items,
           createdAt: row.createdAt,
@@ -1103,6 +1112,8 @@ ipcMain.handle("orders:export", async (_, data = {}) => {
         "Items Count": order.itemCount,
         "Order Cost": orderCost,
         "Discount": orderDiscount,
+        "Cash In": Number(order.cashIn || 0),
+        "Cash Out": Number(order.cashOut || 0),
         "Final Total": orderTotal,
         "Profit/Loss": orderTotal - orderCost,
         "Date": new Date(order.createdAt).toLocaleDateString(),

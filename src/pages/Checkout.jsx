@@ -15,6 +15,7 @@ const Checkout = () => {
   const [autoPrint, setAutoPrint] = useState(false);
   const [lowStockThresholds, setLowStockThresholds] = useState({ default: 20 });
   const [amountReceived, setAmountReceived] = useState("");
+  const [ntnNumber, setNtnNumber] = useState("1234567-8");
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -22,6 +23,9 @@ const Checkout = () => {
         const settings = await window.api.getSettings();
         if (settings.autoPrintCheckout !== undefined) {
           setAutoPrint(settings.autoPrintCheckout);
+        }
+        if (settings.ntnNumber !== undefined) {
+          setNtnNumber(settings.ntnNumber || "");
         }
         if (settings.lowStockThreshold !== undefined) {
           const thresholds = { default: parseInt(settings.lowStockThreshold) || 20 };
@@ -170,10 +174,18 @@ const Checkout = () => {
     }
 
     try {
+      const cashIn = amountReceived === "" ? null : Number(amountReceived);
+      const changeDue =
+        cashIn !== null && !Number.isNaN(cashIn) && !isRefund
+          ? Math.round(cashIn - finalTotal)
+          : null;
+
       const result = await window.api.createOrder({
         items: cart,
         total: finalTotal,
         discount: discountAmount,
+        cashIn: isRefund ? 0 : (cashIn !== null && !Number.isNaN(cashIn) ? Math.round(cashIn) : 0),
+        cashOut: isRefund ? Math.abs(finalTotal) : (changeDue !== null && changeDue > 0 ? changeDue : 0),
         operatorId: user?.id, // Redundancy for attribution
       });
 
@@ -182,12 +194,6 @@ const Checkout = () => {
         return;
       }
 
-      const cashIn = amountReceived === "" ? null : Number(amountReceived);
-      const changeDue =
-        cashIn !== null && !Number.isNaN(cashIn) && !isRefund
-          ? Math.round(cashIn - finalTotal)
-          : null;
-
       setLastOrder({
         items: cart,
         total: finalTotal,
@@ -195,6 +201,8 @@ const Checkout = () => {
         discount: discount,
         discountAmount: discountAmount,
         amountReceived: cashIn !== null && !Number.isNaN(cashIn) ? Math.round(cashIn) : null,
+        cashIn: isRefund ? 0 : (cashIn !== null && !Number.isNaN(cashIn) ? Math.round(cashIn) : 0),
+        cashOut: isRefund ? Math.abs(finalTotal) : (changeDue !== null && changeDue > 0 ? changeDue : 0),
         changeDue,
         date: new Date().toLocaleString(),
         isRefund: isRefund,
@@ -362,7 +370,7 @@ const Checkout = () => {
 
       {/* Bottom Section: Receipt and Alerts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-gray-200 pt-8 mt-4 print:border-none print:pt-0 print:mt-0">
-        <ReceiptCard cart={cart} lastOrder={lastOrder} discount={discount} />
+        <ReceiptCard cart={cart} lastOrder={lastOrder} discount={discount} amountReceived={amountReceived} ntnNumber={ntnNumber} />
         <div className="space-y-6 print-hidden">
           <h3 className="text-lg font-black text-gray-900 tracking-tight flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-amber-500"></span>

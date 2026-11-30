@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 /**
  * useKeyboardShortcuts
@@ -24,8 +24,11 @@ import { useEffect } from "react";
  * @param {Function} actions.toggleCustomDiscount - Alt+C
  */
 export default function useKeyboardShortcuts(actions = {}) {
+    const handlerRef = useRef(actions);
+    handlerRef.current = actions;
+
     useEffect(() => {
-        const handler = (e) => {
+        handlerRef.current = (e) => {
             // Only handle Alt+Key combos
             if (!e.altKey) return;
 
@@ -116,7 +119,9 @@ export default function useKeyboardShortcuts(actions = {}) {
             }
         };
 
+        const handler = (e) => handlerRef.current(e);
+
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [actions]);
+    }, []);
 }

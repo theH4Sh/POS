@@ -1,5 +1,5 @@
 import { TriangleAlert, AlertCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 const LowStockAlerts = () => {
   const [products, setProducts] = useState([]);
@@ -61,4 +61,4 @@ const LowStockAlerts = () => {
   );
 };
 
-export default LowStockAlerts;
+export default memo(LowStockAlerts);

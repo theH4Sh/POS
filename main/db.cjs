@@ -43,6 +43,8 @@ const orders = sqliteTable("orders", {
   total: text("total").notNull(),
   userId: integer("userId").references(() => users.id),
   discount: integer("discount").default(0),
+  cashIn: text("cashIn").default("0"),
+  cashOut: text("cashOut").default("0"),
   createdAt: text("createdAt").default(new Date().toISOString()),
 });
 
@@ -86,6 +88,8 @@ db.exec(`
     total TEXT NOT NULL,
     userId INTEGER REFERENCES users(id),
     discount INTEGER DEFAULT 0,
+    cashIn TEXT DEFAULT '0',
+    cashOut TEXT DEFAULT '0',
     createdAt TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -126,6 +130,17 @@ try {
     console.log("✓ Migration: Added formulaId column to products table");
   }
 
+  // Add cashIn and cashOut columns to orders if missing
+  const ordersTableInfo = db.prepare("PRAGMA table_info(orders)").all();
+  if (!ordersTableInfo.some(c => c.name === "cashIn")) {
+    db.prepare("ALTER TABLE orders ADD COLUMN cashIn TEXT DEFAULT '0'").run();
+    console.log("✓ Migration: Added cashIn column to orders table");
+  }
+  if (!ordersTableInfo.some(c => c.name === "cashOut")) {
+    db.prepare("ALTER TABLE orders ADD COLUMN cashOut TEXT DEFAULT '0'").run();
+    console.log("✓ Migration: Added cashOut column to orders table");
+  }
+
   // Ensure default settings exist
   const autoPrintExists = db.prepare("SELECT 1 FROM settings WHERE key=?").get("autoPrintCheckout");
   if (!autoPrintExists) {
@@ -137,6 +152,12 @@ try {
   if (!lowStockThresholdExists) {
     db.prepare("INSERT INTO settings (key,value) VALUES (?,?)").run("lowStockThreshold", "20");
     console.log("✓ Migration: Initialized lowStockThreshold setting");
+  }
+
+  const ntnExists = db.prepare("SELECT 1 FROM settings WHERE key=?").get("ntnNumber");
+  if (!ntnExists) {
+    db.prepare("INSERT INTO settings (key,value) VALUES (?,?)").run("ntnNumber", "1234567-8");
+    console.log("✓ Migration: Initialized NTN number setting");
   }
 } catch (err) {
   console.error("Migration error:", err);

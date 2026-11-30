@@ -80,6 +80,12 @@ const OrderRow = React.memo(({ order, onSelect }) => (
       <span className={`text-base font-black ${order.total > 0 ? 'text-green-600' : 'text-red-600'}`}>{Number(order.total)} PKR </span>
     </td>
     <td className="px-8 py-5">
+      <span className="text-sm font-black text-green-600">Rs {Number(order.cashIn || 0).toLocaleString()}</span>
+    </td>
+    <td className="px-8 py-5">
+      <span className="text-sm font-black text-orange-600">Rs {Number(order.cashOut || 0).toLocaleString()}</span>
+    </td>
+    <td className="px-8 py-5">
       <div className="flex items-center gap-3">
         <div className="text-right">
           <p className="text-sm font-black text-gray-900 leading-none">{new Date(order.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
@@ -783,6 +789,8 @@ const Dashboard = () => {
                   <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Cashier</th>
                   <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Items</th>
                   <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Amount</th>
+                  <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Cash In</th>
+                  <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Cash Out</th>
                   <th className="px-8 py-4 text-left text-[10px] font-black text-gray-400 uppercase tracking-widest border-b border-gray-100">Date</th>
                 </tr>
               </thead>
@@ -797,7 +805,7 @@ const Dashboard = () => {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="5" className="px-8 py-20 text-center">
+                    <td colSpan="7" className="px-8 py-20 text-center">
                       <div className="flex flex-col items-center justify-center text-gray-300">
                         <ShoppingCart className="h-16 w-16 mb-4 stroke-[1]" />
                         <p className="text-lg font-black text-gray-400 italic">No matching records found</p>
@@ -960,6 +968,26 @@ const Dashboard = () => {
                       )}
                     </div>
                   </div>
+                </div>
+
+                {/* Cash In/Out Section */}
+                <div className="mt-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-black text-gray-500 uppercase tracking-widest mb-1">Cash In</p>
+                      <p className="text-2xl font-black tracking-tight text-green-600">
+                        Rs {Number(selectedOrder.cashIn || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xs font-black text-gray-500 uppercase tracking-widest mb-1">Cash Out</p>
+                      <p className="text-2xl font-black tracking-tight text-orange-600">
+                        Rs {Number(selectedOrder.cashOut || 0).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="h-px bg-blue-200/50"></div>
                 </div>
               </div>
             </div>
