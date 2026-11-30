@@ -4,6 +4,7 @@ import { TrendingUp, ShoppingCart, DollarSign, AlertCircle, Package, Calendar, X
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import { useAuth } from "../context/AuthContext";
+import ReceiptCard from "../components/ReceiptCard";
 
 const periodLabels = {
   daily: "Today",
@@ -403,11 +404,79 @@ const Dashboard = () => {
   const handleReprint = useCallback(() => {
     if (!selectedOrder) return;
 
-    setReprintOrder(selectedOrder);
-    setTimeout(() => {
-      window.print();
-      setTimeout(() => setReprintOrder(null), 500);
-    }, 100);
+    const originalTotal = selectedOrder.items?.reduce(
+      (sum, item) => sum + Number(item.salePrice || 0) * Number(item.quantity || 0),
+      0
+    ) || 0;
+    const discountAmount = Number(selectedOrder.discount || 0);
+    const discountPercent = originalTotal > 0
+      ? Math.round((discountAmount / originalTotal) * 100)
+      : 0;
+
+    setReprintOrder({
+      ...selectedOrder,
+      originalTotal: Math.round(originalTotal),
+      discount: discountPercent,
+      discountAmount,
+      date: new Date(selectedOrder.createdAt).toLocaleString(),
+      amountReceived: Number(selectedOrder.cashIn || 0),
+      cashIn: Number(selectedOrder.cashIn || 0),
+      cashOut: Number(selectedOrder.cashOut || 0),
+      changeDue: Number(selectedOrder.cashOut || 0),
+      isRefund: Number(selectedOrder.total || 0) < 0,
+    });
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const receipt = document.querySelector(".print-reprint-wrapper #print-area");
+        if (!receipt) {
+          setReprintOrder(null);
+          toast.error("Unable to prepare receipt for printing");
+          return;
+        }
+
+        const styles = Array.from(document.styleSheets)
+          .map((sheet) => {
+            try {
+              return Array.from(sheet.cssRules).map((rule) => rule.cssText).join("\n");
+            } catch {
+              return "";
+            }
+          })
+          .join("\n");
+
+        const iframe = document.createElement("iframe");
+        iframe.style.position = "fixed";
+        iframe.style.right = "0";
+        iframe.style.bottom = "0";
+        iframe.style.width = "80mm";
+        iframe.style.height = "1px";
+        iframe.style.border = "0";
+        iframe.style.opacity = "0";
+        iframe.style.pointerEvents = "none";
+        document.body.appendChild(iframe);
+
+        const printDocument = iframe.contentDocument || iframe.contentWindow.document;
+        printDocument.open();
+        printDocument.write(`<!doctype html><html><head><meta charset="utf-8"><style>
+          ${styles}
+          @page { size: 80mm auto; margin: 0; }
+          html, body { width: 80mm; margin: 0 !important; padding: 0 !important; background: white; }
+          #print-area { position: static !important; display: block !important; visibility: visible !important; width: 72mm !important; margin: 0 4mm !important; height: auto !important; max-height: none !important; box-shadow: none !important; }
+          #print-area * { visibility: visible !important; }
+        </style></head><body>${receipt.outerHTML}</body></html>`);
+        printDocument.close();
+
+        setTimeout(() => {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          setTimeout(() => {
+            iframe.remove();
+            setReprintOrder(null);
+          }, 500);
+        }, 150);
+      });
+    });
   }, [selectedOrder]);
 
   useEffect(() => {
@@ -1023,80 +1092,14 @@ const Dashboard = () => {
       )}
 
       {reprintOrder && (
-        <div id="reprint-area" className="p-6 pb-8 bg-white text-black font-mono text-[14px]">
-          <div className="text-center mb-6">
-            <div className="text-4xl font-black tracking-tighter leading-none">SHAH G</div>
-            <div className="text-[14px] font-black tracking-[0.25em] mt-2 uppercase border-y-2 border-black py-1.5 px-6">Medical Store</div>
-            <div className="text-[15px] font-black uppercase tracking-[0.1em] mt-5">Official Receipt</div>
-            {Number(reprintOrder.total) < 0 && (
-              <div className="inline-block border-2 border-red-600 text-red-600 font-bold px-2 py-1 mt-2">*** REFUND ***</div>
-            )}
-            <div className="font-black mt-3">{new Date(reprintOrder.createdAt).toLocaleString()}</div>
-            <div className="font-black mt-3 uppercase leading-relaxed">
-              Main Street, Madina Town<br />
-              Bhara Kahu, Islamabad<br />
-              PH: 0313-5259204<br />
-              {ntnNumber ? `NTN: ${ntnNumber}` : ""}
-            </div>
-          </div>
-
-          <div className="border-b-2 border-dashed border-black my-4"></div>
-          <div className="flex font-black border-b-2 border-dashed border-black mb-3 pb-1 uppercase">
-            <div className="flex-1">Item</div>
-            <div className="w-12 text-center">Qty</div>
-            <div className="w-16 text-right">Price</div>
-            <div className="w-16 text-right">Total</div>
-          </div>
-
-          <div className="space-y-2 mb-4">
-            {reprintOrder.items?.map((item, idx) => (
-              <div key={idx} className="flex font-black leading-snug">
-                <div className="flex-1 pr-1 truncate">{item.name}</div>
-                <div className="w-12 text-center">{item.quantity}</div>
-                <div className="w-16 text-right">{Math.round(Number(item.salePrice))}</div>
-                <div className="w-16 text-right">{Math.round(Number(item.salePrice) * Number(item.quantity))}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="border-b-2 border-dashed border-gray-300 my-4"></div>
-          {Number(reprintOrder.discount || 0) > 0 && (
-            <div className="space-y-1 text-right">
-              <div className="flex justify-between font-black">
-                <span>Subtotal</span>
-                <span>{reprintOrder.items?.reduce((sum, item) => sum + Number(item.salePrice) * Number(item.quantity), 0).toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between font-black border-b-2 border-dashed border-black pb-1">
-                <span>Discount</span>
-                <span>-{Number(reprintOrder.discount).toLocaleString()}</span>
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-between items-end mt-4 pt-4 border-t-2 border-black">
-            <span className="font-black text-2xl uppercase">Total</span>
-            <span className="font-black text-5xl tracking-tighter">{Math.abs(Number(reprintOrder.total)).toLocaleString()}</span>
-          </div>
-
-          <div className="mt-4 space-y-1 font-black">
-            <div className="flex justify-between border-t-2 border-dashed border-gray-300 pt-3">
-              <span>Cash In</span>
-              <span>{Number(reprintOrder.cashIn || 0).toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Cash Out</span>
-              <span>{Number(reprintOrder.cashOut || 0).toLocaleString()}</span>
-            </div>
-          </div>
-
-          <div className="text-center mt-10">
-            <p className="font-black text-xl uppercase border-y-2 border-dashed border-black py-2">Thank you!</p>
-            <p className="text-[16px] font-black mt-2">Please come again</p>
-          </div>
-          <div className="mt-10 pt-5 border-t-2 border-dashed border-black text-center">
-            <div className="font-black uppercase mb-2">Return Policy</div>
-            <div className="font-black leading-tight uppercase">Exchange/Return within 3 days<br />with original receipt.</div>
-          </div>
+        <div className="print-reprint-wrapper">
+          <ReceiptCard
+            cart={reprintOrder.items || []}
+            lastOrder={reprintOrder}
+            discount={reprintOrder.discount || 0}
+            amountReceived={String(reprintOrder.cashIn || 0)}
+            ntnNumber={ntnNumber}
+          />
         </div>
       )}
     </div>

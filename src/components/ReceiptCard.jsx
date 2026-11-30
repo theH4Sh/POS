@@ -107,13 +107,13 @@ const ReceiptCard = ({ cart, lastOrder, discount = 0, amountReceived = "", ntnNu
             <div className="space-y-2 mb-4">
               {displayOrder.items && displayOrder.items.length > 0 ? (
                 displayOrder.items.map((item, idx) => (
-                  <div key={idx} className="flex text-black font-black text-[14px] leading-snug">
-                    <div className="flex-1 pr-1 truncate">{item.name}</div>
-                    <div className="w-12 text-center text-black">{item.quantity}</div>
-                    <div className="w-16 text-right text-black">
+                  <div key={idx} className="flex items-start text-black font-black text-[14px] leading-snug">
+                    <div className="flex-1 min-w-0 pr-2 break-words whitespace-normal">{item.name}</div>
+                    <div className="w-12 shrink-0 text-center text-black">{item.quantity}</div>
+                    <div className="w-16 shrink-0 text-right text-black">
                       {Math.round(parseFloat(item.salePrice))}
                     </div>
-                    <div className="w-16 text-right font-black">
+                    <div className="w-16 shrink-0 text-right font-black">
                       {Math.round(parseFloat(item.salePrice) * item.quantity)}
                     </div>
                   </div>
